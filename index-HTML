@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ONMUSUBI Link Board v1.1.0.0(B)</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, doc, updateDoc, deleteDoc, serverTimestamp, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+        // クラウドサーバー設定（変更不可部分を保持）
+        const firebaseConfig = {
+            apiKey: "AIzaSyBJjWEFiCpfqMX0tzHusqbvbjeinGRmd68",
+            authDomain: "medical-link-facility-b.firebaseapp.com",
+            projectId: "medical-link-facility-b",
+            storageBucket: "medical-link-facility-b.firebasestorage.app",
+            messagingSenderId: "1034298051693",
+            appId: "1:1034298051693:web:ecef96928fde541fcd0364",
+            measurementId: "G-JH34CBEFJ2"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        window.db = db;
+        window.fs = { collection, addDoc, onSnapshot, query, orderBy, doc, updateDoc, deleteDoc, serverTimestamp, setDoc, getDoc };
+    </script>
+
+    <style>
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .emergency-pulse { animation: pulse 1.5s infinite; border: 3px solid #ef4444 !important; }
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+        .fs-normal { font-size: 0.75rem; }
+        .fs-medium { font-size: 0.95rem; }
+        .fs-large { font-size: 1.15rem; }
+    </style>
+</head>
+<body class="bg-gray-100 font-sans text-gray-900">
+
+<div id="app" class="max-w-md mx-auto bg-white min-h-screen shadow-lg flex flex-col relative text-sm overflow-x-hidden">
+    
+    <header class="bg-slate-800 text-white p-4 pt-10 sticky top-0 z-[100] shadow-md">
+        <div class="flex justify-between items-start mb-2">
+            <div>
+                <h1 class="font-bold text-lg italic tracking-tight text-white">Medical Link Board <span class="text-[10px] bg-blue-600 px-1.5 py-0.5 rounded ml-1 not-italic">v1.1.0.0(B)</span></h1>
+                <p class="text-[9px] flex items-center text-slate-400">
+                    <span class="w-2 h-2 rounded-full mr-1" :class="isSyncing ? 'bg-green-400 animate-pulse' : 'bg-gray-500'"></span>
+                    通信中
+                </p>
+            </div>
+            <div class="flex space-x-2">
+                <button @click="showPersonalSettings = true" class="w-10 h-10 bg-slate-700 rounded-full flex items-center justify-center text-lg border border-slate-600 shadow-inner hover:bg-slate-600 active:scale-95 transition">👤</button>
+                <button @click="showArchiveView = true" class="w-10 h-10 bg-slate-700 rounded-full flex items-center justify-center text-lg border border-slate-600 shadow-inner hover:bg-slate-600 active:scale-95 transition">🗑️</button>
+                <button @click="openAdmin" class="w-10 h-10 bg-slate-700 rounded-full flex items-center justify-center text-lg border border-slate-600 shadow-inner hover:bg-slate-600 active:scale-95 transition">⚙️</button>
+            </div>
+        </div>
+        <div class="flex overflow-x-auto space-x-2 no-scrollbar mt-3 pb-1">
+            <button v-for="dept in sortedDepartments" :key="dept.id" @click="currentDeptId = String(dept.id)"
+                :class="['px-4 py-1.5 rounded-full text-xs whitespace-nowrap transition border', String(currentDeptId) === String(dept.id) ? 'bg-white text-slate-800 font-bold border-white shadow-md' : 'bg-slate-700 text-slate-300 border-slate-600']">
+                {{ dept.name }}
+            </button>
+        </div>
+    </header>
+
+    <main class="flex-1 p-4 grid grid-cols-2 gap-3 content-start">
+        <div v-for="note in filteredNotes" :key="note.id" 
+             :class="['p-3 rounded-xl shadow min-h-[340px] flex flex-col relative border-2 transition', 
+                     note.category?.colorClass || 'bg-white', note.category?.urgent ? 'emergency-pulse' : '',
+                     String(note.targetStaffId) === String(myStaffId) ? 'border-blue-500 ring-2 ring-blue-200' : 'border-transparent']">
+            
+            <div class="absolute top-2 right-2 flex flex-col items-end">
+                <img :src="getStaffImage(note.targetStaffId)" class="w-8 h-8 rounded-full border border-white bg-gray-200 object-cover shadow-sm">
+                <span class="text-[7px] text-black/30 mt-1 font-bold">{{ formatDate(note.createdAt) }}</span>
+            </div>
+            
+            <span class="text-[9px] font-bold bg-black/5 px-1.5 py-0.5 rounded w-fit">{{ note.category?.name }}</span>
+            
+            <div v-if="note.photo" class="w-full h-24 mt-2 overflow-hidden rounded-lg bg-gray-100 flex items-center justify-center border border-black/5">
+                <img :src="note.photo" @click="previewImage = note.photo" class="w-full h-full object-cover cursor-pointer">
+            </div>
+            
+            <p :class="['mt-2 font-bold leading-tight text-slate-800 whitespace-pre-wrap', fontSizeClass]">{{ note.content }}</p>
+            
+            <div v-if="note.appendix" class="mt-2 p-2 bg-black/5 rounded-lg border border-black/5">
+                <p class="text-[7px] font-bold text-black/30 tracking-tighter">追記</p>
+                <p class="text-[10px] leading-snug text-slate-700 whitespace-pre-wrap break-all">{{ note.appendix }}</p>
+            </div>
+            
+            <div class="mt-auto pt-3 space-y-2">
+                <input v-model="note.tempAppendix" @blur="updateAppendix(note)" placeholder="返信・追記..." 
+                       class="w-full text-[9px] p-2 bg-white/60 border border-black/5 rounded outline-none focus:ring-1 ring-blue-300 font-bold">
+                <div class="flex justify-between items-end">
+                    <div class="flex items-center space-x-1 flex-1 mr-1">
+                        <input v-model="note.tempStatusMemo" @blur="updateStatusMemo(note)" placeholder="進捗メモ"
+                               :class="['flex-1 min-w-0 text-[9px] p-2 rounded-lg border outline-none focus:ring-1 ring-green-300 font-bold', note.statusMemo ? 'bg-green-50 border-green-200 text-green-800' : 'bg-white border-gray-200 text-gray-500']">
+                        <button @click.stop="archiveNote(note.id)" class="w-9 h-9 flex-shrink-0 bg-white border border-gray-200 rounded-lg flex items-center justify-center shadow-sm active:bg-gray-100 transition">🗑️</button>
+                    </div>
+                    <div class="text-right">
+                        <p class="text-[7px] text-black/30 font-bold">宛先:</p>
+                        <p class="text-[9px] text-black/50 font-bold truncate max-w-[55px]">{{ getStaffName(note.targetStaffId) }}</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <div v-if="showArchiveView" class="fixed inset-0 bg-slate-900 z-[500] flex flex-col p-4">
+        <div class="flex justify-between items-center mb-4 text-white font-bold">
+            <h2 class="flex items-center">🗑️ アーカイブ一覧 <span class="ml-2 text-[10px] bg-slate-700 px-2 py-0.5 rounded">{{ archivedNotesCount }}件</span></h2>
+            <button @click="showArchiveView = false" class="text-3xl">&times;</button>
+        </div>
+        <div class="flex-1 overflow-y-auto space-y-3 no-scrollbar">
+            <div v-if="archivedNotesCount === 0" class="text-slate-500 text-center mt-20">アーカイブはありません</div>
+            <div v-for="note in archivedNotes" :key="note.id" class="bg-white/10 border border-white/10 p-4 rounded-2xl flex items-center justify-between text-white">
+                <div class="flex-1 mr-4">
+                    <p class="text-[10px] font-bold opacity-50 mb-1">{{ getStaffName(note.targetStaffId) }} 宛 | {{ formatDate(note.createdAt) }}</p>
+                    <p class="text-xs line-clamp-2 font-bold">{{ note.content }}</p>
+                </div>
+                <div class="flex space-x-2">
+                    <button @click="restoreNote(note.id)" class="bg-blue-600 px-3 py-2 rounded-xl text-[10px] font-bold">戻す</button>
+                    <button @click="deleteNotePermanently(note.id)" class="bg-red-600 px-3 py-2 rounded-xl text-[10px] font-bold">削除</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div v-if="showAdminModal" class="fixed inset-0 bg-slate-900/95 flex items-center justify-center z-[600] p-4">
+        <div class="bg-white w-full max-w-sm rounded-3xl p-6 shadow-2xl h-[85vh] flex flex-col text-slate-800">
+            <div class="flex justify-between items-center mb-6"><h2 class="font-bold">システム設定</h2><button @click="showAdminModal = false" class="text-3xl text-gray-300">&times;</button></div>
+            
+            <div v-if="!isAdminAuthenticated" class="flex-1 flex flex-col justify-center">
+                <input v-model="adminPassInput" type="password" placeholder="管理者パスワード" class="w-full border p-4 rounded-2xl mb-4 text-center text-2xl outline-none bg-gray-100 font-bold">
+                <button @click="checkPass" class="w-full bg-slate-800 text-white py-4 rounded-2xl font-bold">認証</button>
+            </div>
+
+            <div v-else class="flex-1 overflow-y-auto space-y-6 no-scrollbar pb-10">
+                <section class="bg-gray-50 p-4 rounded-xl border">
+                    <h3 class="text-[10px] font-bold text-gray-400 mb-3 uppercase font-bold">スタッフ登録</h3>
+                    <div class="bg-white p-3 rounded-xl shadow-inner space-y-2 mb-4 border border-blue-100">
+                        <div class="flex items-center space-x-3">
+                            <label class="w-12 h-12 bg-slate-100 rounded-full flex items-center justify-center border-2 border-dashed overflow-hidden flex-shrink-0 cursor-pointer relative">
+                                <input type="file" accept="image/*" @change="onFileChange($event, 'staff')" class="hidden">
+                                <img v-if="editStaff.img" :src="editStaff.img" class="w-full h-full object-cover">
+                                <span v-else class="text-xs">📷</span>
+                                <div v-if="isProcessingImage" class="absolute inset-0 bg-black/20 flex items-center justify-center"><span class="animate-spin text-white">🌀</span></div>
+                            </label>
+                            <div class="flex-1 space-y-1">
+                                <input v-model="editStaff.name" placeholder="氏名" class="w-full border p-2 rounded-lg text-xs bg-gray-50 font-bold">
+                                <select v-model="editStaff.deptId" class="w-full border p-2 rounded-lg text-xs bg-gray-50 font-bold">
+                                    <option :value="null">所属部署を選択</option>
+                                    <option v-for="d in departments" :key="d.id" :value="String(d.id)">{{ d.name }}</option>
+                                </select>
+                            </div>
+                        </div>
+                        <button @click="saveStaff" :disabled="isProcessingImage" class="w-full bg-slate-800 text-white py-2 rounded-xl text-xs font-bold active:scale-95 transition">
+                            {{ editStaff.id ? '更新' : '新規登録' }}
+                        </button>
+                        <button v-if="editStaff.id" @click="resetEditStaff" class="w-full py-1 text-[9px] text-gray-400 font-bold">キャンセル</button>
+                    </div>
+                    <div class="space-y-1 max-h-40 overflow-y-auto no-scrollbar">
+                        <div v-for="s in staffList" :key="s.id" @click="startEditStaff(s)" class="flex items-center justify-between bg-white p-2 rounded-lg border text-[11px] cursor-pointer font-bold">
+                            <div class="flex items-center space-x-2">
+                                <img :src="s.img || 'https://i.pravatar.cc/150?u=unknown'" class="w-6 h-6 rounded-full object-cover">
+                                <span>{{ s.name }}</span>
+                            </div>
+                            <button @click.stop="removeStaff(s.id)" class="text-red-400 text-[10px] px-2">削除</button>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="bg-gray-50 p-4 rounded-xl border">
+                    <h3 class="text-[10px] font-bold text-gray-400 mb-3 uppercase font-bold">付箋カテゴリの管理</h3>
+                    <div class="bg-white p-3 rounded-xl shadow-inner space-y-3 mb-4 border border-blue-100">
+                        <input v-model="editCategory.name" placeholder="カテゴリ名（例：書類選考中）" class="w-full border p-2 rounded-lg text-xs bg-gray-50 font-bold">
+                        <div>
+                            <p class="text-[9px] font-bold text-gray-400 mb-1">色を選択</p>
+                            <div class="flex flex-wrap gap-2">
+                                <button v-for="c in colorPalette" :key="c.colorClass" @click="editCategory.colorClass = c.colorClass"
+                                    :class="['px-2 py-1 rounded-lg text-[9px] font-bold border-2', c.colorClass, editCategory.colorClass === c.colorClass ? 'border-slate-800 shadow-md' : 'border-transparent opacity-60']">
+                                    {{ c.label }}
+                                </button>
+                            </div>
+                        </div>
+                        <label class="flex items-center space-x-2 text-[10px] font-bold text-gray-500">
+                            <input type="checkbox" v-model="editCategory.urgent" class="w-4 h-4">
+                            <span>至急案件として点滅表示する</span>
+                        </label>
+                        <button @click="saveCategory" class="w-full bg-slate-800 text-white py-2 rounded-xl text-xs font-bold active:scale-95 transition">
+                            {{ editCategory.id ? '更新' : '新規登録' }}
+                        </button>
+                        <button v-if="editCategory.id" @click="resetEditCategory" class="w-full py-1 text-[9px] text-gray-400 font-bold">キャンセル</button>
+                    </div>
+                    <div class="space-y-1 max-h-40 overflow-y-auto no-scrollbar">
+                        <div v-for="c in categories" :key="c.id" @click="startEditCategory(c)" :class="['flex items-center justify-between p-2 rounded-lg border text-[11px] cursor-pointer font-bold', c.colorClass]">
+                            <span>{{ c.name }} <span v-if="c.urgent">🔴</span></span>
+                            <button @click.stop="removeCategory(c.id)" class="text-red-500 text-[10px] px-2">削除</button>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="bg-gray-50 p-4 rounded-xl border">
+                    <h3 class="text-[10px] font-bold text-gray-400 mb-2 uppercase font-bold">部署の管理</h3>
+                    <div class="flex gap-2 mb-3">
+                        <input v-model="newDeptName" placeholder="部署名" class="flex-1 border p-2 rounded-xl text-xs outline-none bg-white font-bold">
+                        <button @click="addDept" class="bg-slate-800 text-white px-3 rounded-xl text-xs font-bold">追加</button>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <div v-for="dept in departments" :key="dept.id" class="bg-white border px-2 py-1 rounded-lg text-[10px] flex items-center font-bold shadow-sm">
+                            {{ dept.name }}<button @click="removeDept(dept.id)" class="ml-2 text-red-400 font-bold">×</button>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="bg-gray-50 p-4 rounded-xl border">
+                    <h3 class="text-[10px] font-bold text-gray-400 mb-2 uppercase font-bold">定型文の管理</h3>
+                    <div class="flex gap-2 mb-3">
+                        <input v-model="newTemplateText" placeholder="定型文を入力" class="flex-1 border p-2 rounded-xl text-xs outline-none bg-white font-bold">
+                        <button @click="addTemplate" class="bg-blue-600 text-white px-3 rounded-xl text-xs font-bold">登録</button>
+                    </div>
+                    <div class="space-y-1">
+                        <div v-for="(tpl, idx) in templates" :key="idx" class="bg-white border px-3 py-2 rounded-lg text-[10px] flex items-center justify-between font-bold shadow-sm">
+                            <span class="truncate mr-2">{{ tpl }}</span>
+                            <button @click="removeTemplate(idx)" class="text-red-400 font-bold">×</button>
+                        </div>
+                    </div>
+                </section>
+
+                <button @click="showAdminModal = false" class="w-full py-4 text-gray-400 text-[10px] font-bold mt-4">閉じる</button>
+            </div>
+        </div>
+    </div>
+
+    <div v-if="showPostModal" class="fixed inset-0 bg-slate-900/95 z-[400] flex flex-col p-4">
+        <div class="flex justify-between items-center mb-4 text-white font-bold"><h2>新規投稿</h2><button @click="showPostModal = false" class="text-3xl">&times;</button></div>
+        <div class="bg-white rounded-3xl p-6 flex-1 overflow-y-auto space-y-5 no-scrollbar text-slate-800 shadow-2xl">
+            <div>
+                <label class="text-[10px] font-bold text-gray-400 mb-2 block uppercase text-center font-bold">付箋の種類</label>
+                <div class="grid grid-cols-4 gap-2">
+                    <button v-for="cat in categories" :key="cat.id" @click="newNote.category = cat"
+                        :class="['p-2 rounded-xl text-[10px] font-bold border-2 transition text-center leading-tight', 
+                                cat.colorClass, 
+                                newNote.category.id === cat.id ? 'border-slate-800 shadow-md scale-105' : 'border-transparent opacity-60']">
+                        {{ cat.name }}
+                    </button>
+                </div>
+            </div>
+            
+            <div>
+                <label class="text-[10px] font-bold text-gray-400 mb-2 block uppercase font-bold">投稿先部門</label>
+                <div class="flex overflow-x-auto space-x-2 no-scrollbar py-1">
+                    <button v-for="dept in sortedDepartments" :key="dept.id" @click="handlePostDeptSelect(String(dept.id))"
+                        :class="['px-4 py-2 rounded-xl text-xs whitespace-nowrap border transition font-bold', String(postDeptId) === String(dept.id) ? 'bg-slate-800 text-white border-slate-800 shadow-sm' : 'bg-gray-50 text-gray-400 border-gray-100']">
+                        {{ dept.name }}
+                    </button>
+                </div>
+            </div>
+
+            <div>
+                <label class="text-[10px] font-bold text-gray-400 mb-1 block uppercase font-bold">定型文の挿入</label>
+                <select @change="applyTemplate($event)" class="w-full border p-2 rounded-xl text-xs bg-blue-50 font-bold outline-none border-blue-100 shadow-sm">
+                    <option value="">選択して本文へ追加...</option>
+                    <option v-for="tpl in templates" :key="tpl" :value="tpl">{{ tpl }}</option>
+                </select>
+            </div>
+
+            <textarea v-model="newNote.content" placeholder="内容を入力..." class="w-full border p-4 rounded-2xl h-32 bg-gray-50 outline-none font-bold text-slate-800 shadow-inner"></textarea>
+            
+            <div class="grid grid-cols-2 gap-4">
+                <div>
+                    <label class="text-[9px] font-bold text-gray-400 mb-1 block uppercase font-bold">宛先</label>
+                    <select v-model="newNote.targetStaffId" class="w-full border p-3 rounded-xl text-xs bg-gray-50 font-bold shadow-sm">
+                        <option :value="null" disabled>選択</option>
+                        <option v-for="s in filteredStaffListForPost" :key="s.id" :value="String(s.id)">{{ s.name }}</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="text-[9px] font-bold text-gray-400 mb-1 block uppercase font-bold">写真</label>
+                    <label class="w-full border-2 border-dashed p-2 rounded-xl text-[10px] flex items-center justify-center bg-gray-50 text-gray-400 h-[46px] cursor-pointer relative overflow-hidden shadow-sm">
+                        <input type="file" accept="image/*" @change="onFileChange($event, 'post')" class="hidden">
+                        <span v-if="!newNote.photoPreview">📷 添付</span>
+                        <img v-else :src="newNote.photoPreview" class="h-full object-contain">
+                        <div v-if="isProcessingImage" class="absolute inset-0 bg-black/20 flex items-center justify-center"><span class="animate-spin text-white">🌀</span></div>
+                    </label>
+                </div>
+            </div>
+            <button @click="saveNote" :disabled="!isPostValid || isProcessingImage"
+                :class="['w-full py-5 rounded-2xl font-bold text-lg transition shadow-xl', (isPostValid && !isProcessingImage) ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-400']">
+                {{ isProcessingImage ? '画像処理中...' : '掲示板に貼り付ける' }}
+            </button>
+        </div>
+    </div>
+
+    <div v-if="showPersonalSettings" class="fixed inset-0 bg-black/60 z-[700] flex items-center justify-center p-4 backdrop-blur-sm">
+        <div class="bg-white w-full max-w-sm rounded-3xl p-6 shadow-2xl flex flex-col text-slate-800">
+            <h2 class="font-bold mb-6">👤 個人設定</h2>
+            <div class="space-y-6">
+                <section>
+                    <label class="text-[10px] font-bold text-gray-400 mb-2 block uppercase font-bold">自分として表示（青枠）</label>
+                    <select v-model="myStaffId" @change="savePersonalSettings" class="w-full border p-3 rounded-xl text-sm bg-gray-50 font-bold outline-none shadow-sm">
+                        <option :value="null">未選択</option>
+                        <option v-for="s in staffList" :key="s.id" :value="String(s.id)">{{ s.name }}</option>
+                    </select>
+                </section>
+                <section>
+                    <label class="text-[10px] font-bold text-gray-400 mb-2 block uppercase font-bold">文字の大きさ</label>
+                    <div class="flex gap-2">
+                        <button v-for="size in ['normal', 'medium', 'large']" :key="size" @click="userFontSize = size; savePersonalSettings()"
+                            :class="['flex-1 py-2 rounded-xl text-xs font-bold border transition', userFontSize === size ? 'bg-slate-800 text-white border-slate-800 shadow-md' : 'bg-gray-50 text-gray-400']">
+                            {{ size === 'normal' ? '標準' : size === 'medium' ? '中' : '大' }}
+                        </button>
+                    </div>
+                </section>
+            </div>
+            <button @click="showPersonalSettings = false" class="w-full bg-blue-600 text-white py-4 rounded-2xl font-bold mt-8 shadow-lg">閉じる</button>
+        </div>
+    </div>
+
+    <div v-if="previewImage" @click="previewImage = null" class="fixed inset-0 bg-black/90 z-[1000] flex items-center justify-center p-4">
+        <img :src="previewImage" class="max-w-full max-h-full rounded shadow-2xl">
+    </div>
+
+    <div class="fixed bottom-8 right-6 z-[300]"><button @click="openPostModal" class="w-16 h-16 bg-blue-600 text-white rounded-full shadow-2xl flex items-center justify-center text-4xl active:scale-90 transition">+</button></div>
+
+</div>
+
+<script>
+const { createApp, ref, computed, onMounted } = Vue;
+
+createApp({
+    setup() {
+        const isSyncing = ref(false);
+        const isProcessingImage = ref(false);
+        const currentDeptId = ref(localStorage.getItem('defaultDeptId') || null);
+        const postDeptId = ref(null);
+        const showPostModal = ref(false);
+        const showAdminModal = ref(false);
+        const showPersonalSettings = ref(false);
+        const showArchiveView = ref(false);
+        const isAdminAuthenticated = ref(false);
+        const notes = ref([]);
+        const departments = ref([]);
+        const staffList = ref([]);
+        const templates = ref([]);
+        const adminSettings = ref({ pass: "1234", master: "9999" });
+        const previewImage = ref(null);
+
+        const myStaffId = ref(localStorage.getItem('myStaffId') || null);
+        const userFontSize = ref(localStorage.getItem('userFontSize') || 'normal');
+        
+        const editStaff = ref({ id: null, name: "", deptId: null, img: "" });
+        const newDeptName = ref("");
+        const newTemplateText = ref("");
+        const adminPassInput = ref("");
+
+        // 色パレット（カテゴリ編集画面で選択）
+        const colorPalette = [
+            { label: '青', colorClass: 'bg-blue-50 border-blue-100 text-blue-800' },
+            { label: '緑', colorClass: 'bg-green-50 border-green-100 text-green-800' },
+            { label: '黄', colorClass: 'bg-yellow-50 border-yellow-100 text-yellow-800' },
+            { label: '赤', colorClass: 'bg-red-50 border-red-200 text-red-800' },
+            { label: '紫', colorClass: 'bg-purple-50 border-purple-100 text-purple-800' },
+            { label: '橙', colorClass: 'bg-orange-50 border-orange-100 text-orange-800' },
+            { label: 'ピンク', colorClass: 'bg-pink-50 border-pink-100 text-pink-800' },
+            { label: '灰', colorClass: 'bg-gray-50 border-gray-200 text-gray-700' },
+        ];
+
+        // カテゴリの初期値（採用進捗共有などに合わせて後から自由に編集・追加・削除できる）
+        const defaultCategories = [
+            { id: 'order', name: 'オーダー依頼', colorClass: 'bg-blue-50 border-blue-100 text-blue-800', urgent: false },
+            { id: 'report', name: '報告・相談', colorClass: 'bg-green-50 border-green-100 text-green-800', urgent: false },
+            { id: 'patient', name: '患者対応', colorClass: 'bg-yellow-50 border-yellow-100 text-yellow-800', urgent: false },
+            { id: 'emergency', name: '至急対応', colorClass: 'bg-red-50 border-red-200 text-red-800', urgent: true }
+        ];
+        const categories = ref(defaultCategories);
+        const editCategory = ref({ id: null, name: "", colorClass: colorPalette[0].colorClass, urgent: false });
+
+        const newNote = ref({ category: defaultCategories[0], content: "", targetStaffId: null, photoPreview: null });
+
+        onMounted(() => {
+            const checkDB = setInterval(() => {
+                if (window.db) {
+                    clearInterval(checkDB);
+                    isSyncing.value = true;
+                    // 付箋データの購読
+                    window.fs.onSnapshot(window.fs.query(window.fs.collection(window.db, "notes"), window.fs.orderBy("createdAt", "desc")), (snap) => {
+                        notes.value = snap.docs.map(doc => ({ 
+                            id: doc.id, 
+                            ...doc.data(), 
+                            tempAppendix: doc.data().appendix || "",
+                            tempStatusMemo: doc.data().statusMemo || "",
+                            isArchived: doc.data().isArchived || false
+                        }));
+                    });
+                    // システム設定（マスター）の購読
+                    window.fs.onSnapshot(window.fs.doc(window.db, "settings", "master"), (docSnap) => {
+                        if (docSnap.exists()) {
+                            const data = docSnap.data();
+                            departments.value = (data.departments || []).map(d => ({ ...d, id: String(d.id) }));
+                            staffList.value = (data.staffList || []).map(s => ({ ...s, id: String(s.id), deptId: String(s.deptId) }));
+                            templates.value = data.templates || [];
+                            categories.value = (data.categories && data.categories.length > 0) ? data.categories.map(c => ({ ...c, id: String(c.id) })) : defaultCategories;
+                            adminSettings.value.pass = data.adminPass || "1234";
+                            if (!currentDeptId.value && departments.value.length > 0) currentDeptId.value = String(departments.value[0].id);
+                            if (!newNote.value.category || !categories.value.find(c => c.id === newNote.value.category.id)) {
+                                newNote.value.category = categories.value[0];
+                            }
+                        }
+                    });
+                }
+            }, 500);
+        });
+
+        // 画像リサイズ機能
+        const resizeImage = (base64Str, maxWidth = 300, maxHeight = 300) => {
+            return new Promise((resolve) => {
+                const img = new Image();
+                img.src = base64Str;
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    let width = img.width; let height = img.height;
+                    if (width > height) { if (width > maxWidth) { height *= maxWidth / width; width = maxWidth; } }
+                    else { if (height > maxHeight) { width *= maxHeight / height; height = maxHeight; } }
+                    canvas.width = width; canvas.height = height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, width, height);
+                    resolve(canvas.toDataURL('image/jpeg', 0.6)); // 画質60%のJPEGに圧縮
+                };
+            });
+        };
+
+        const onFileChange = async (e, type) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            isProcessingImage.value = true;
+            const reader = new FileReader();
+            reader.onload = async (ev) => {
+                const resized = await resizeImage(ev.target.result);
+                if (type === 'post') newNote.value.photoPreview = resized;
+                else editStaff.value.img = resized;
+                isProcessingImage.value = false;
+            };
+            reader.readAsDataURL(file);
+        };
+
+        const syncMaster = async () => {
+            await window.fs.setDoc(window.fs.doc(window.db, "settings", "master"), {
+                departments: departments.value.map(d => ({...d, id: String(d.id)})),
+                staffList: staffList.value.map(s => ({...s, id: String(s.id), deptId: String(s.deptId)})),
+                templates: templates.value,
+                categories: categories.value.map(c => ({...c, id: String(c.id)})),
+                adminPass: adminSettings.value.pass
+            }, { merge: true });
+        };
+
+        const applyTemplate = (e) => {
+            const val = e.target.value;
+            if (!val) return;
+            newNote.value.content += (newNote.value.content ? "\n" : "") + val;
+            e.target.value = "";
+        };
+
+        const addTemplate = async () => {
+            if (!newTemplateText.value) return;
+            templates.value.push(newTemplateText.value);
+            await syncMaster();
+            newTemplateText.value = "";
+        };
+
+        const removeTemplate = async (idx) => {
+            if (confirm("定型文を削除しますか？")) {
+                templates.value.splice(idx, 1);
+                await syncMaster();
+            }
+        };
+
+        const saveStaff = async () => {
+            if (!editStaff.value.name || !editStaff.value.deptId) return alert("入力不足");
+            const staffData = {
+                id: editStaff.value.id ? String(editStaff.value.id) : String(Date.now()),
+                name: editStaff.value.name, deptId: String(editStaff.value.deptId), img: editStaff.value.img || ""
+            };
+            if (editStaff.value.id) {
+                const idx = staffList.value.findIndex(s => String(s.id) === String(editStaff.value.id));
+                if (idx !== -1) staffList.value.splice(idx, 1, staffData);
+            } else { staffList.value.push(staffData); }
+            await syncMaster();
+            resetEditStaff();
+        };
+
+        const resetEditStaff = () => { editStaff.value = { id: null, name: "", deptId: null, img: "" }; };
+        const startEditStaff = (s) => { editStaff.value = { id: String(s.id), name: s.name, deptId: String(s.deptId), img: s.img || "" }; };
+
+        // カテゴリ（付箋の種類・色）の登録・更新
+        const saveCategory = async () => {
+            if (!editCategory.value.name) return alert("カテゴリ名を入力してください");
+            const catData = {
+                id: editCategory.value.id ? String(editCategory.value.id) : String(Date.now()),
+                name: editCategory.value.name,
+                colorClass: editCategory.value.colorClass || colorPalette[0].colorClass,
+                urgent: !!editCategory.value.urgent
+            };
+            if (editCategory.value.id) {
+                const idx = categories.value.findIndex(c => String(c.id) === String(editCategory.value.id));
+                if (idx !== -1) categories.value.splice(idx, 1, catData);
+            } else {
+                categories.value.push(catData);
+            }
+            await syncMaster();
+            resetEditCategory();
+        };
+        const resetEditCategory = () => { editCategory.value = { id: null, name: "", colorClass: colorPalette[0].colorClass, urgent: false }; };
+        const startEditCategory = (c) => { editCategory.value = { id: String(c.id), name: c.name, colorClass: c.colorClass, urgent: !!c.urgent }; };
+        const removeCategory = async (id) => {
+            if (categories.value.length <= 1) return alert("カテゴリは最低1つ必要です");
+            if (confirm("このカテゴリを削除しますか？（既存の付箋の表示は変わりません）")) {
+                categories.value = categories.value.filter(c => String(c.id) !== String(id));
+                await syncMaster();
+                if (String(editCategory.value.id) === String(id)) resetEditCategory();
+            }
+        };
+
+        const saveNote = async () => {
+            await window.fs.addDoc(window.fs.collection(window.db, "notes"), {
+                content: newNote.value.content, 
+                category: JSON.parse(JSON.stringify(newNote.value.category)),
+                departmentId: String(postDeptId.value), 
+                targetStaffId: String(newNote.value.targetStaffId),
+                photo: newNote.value.photoPreview, 
+                appendix: "", 
+                statusMemo: "",
+                isArchived: false, 
+                createdAt: window.fs.serverTimestamp()
+            });
+            showPostModal.value = false;
+        };
+
+        const updateAppendix = async (note) => { if (note.appendix !== note.tempAppendix) await window.fs.updateDoc(window.fs.doc(window.db, "notes", note.id), { appendix: note.tempAppendix }); };
+        const updateStatusMemo = async (note) => { if (note.statusMemo !== note.tempStatusMemo) await window.fs.updateDoc(window.fs.doc(window.db, "notes", note.id), { statusMemo: note.tempStatusMemo }); };
+        const archiveNote = async (id) => { if (confirm("アーカイブしますか？")) await window.fs.updateDoc(window.fs.doc(window.db, "notes", id), { isArchived: true }); };
+        const restoreNote = async (id) => { await window.fs.updateDoc(window.fs.doc(window.db, "notes", id), { isArchived: false }); };
+        const deleteNotePermanently = async (id) => { if (confirm("完全に削除します。元に戻せません。よろしいですか？")) await window.fs.deleteDoc(window.fs.doc(window.db, "notes", id)); };
+
+        const checkPass = () => { 
+            if (adminPassInput.value === adminSettings.value.pass || adminPassInput.value === adminSettings.value.master) {
+                isAdminAuthenticated.value = true;
+            } else { alert("パスワードが違います"); }
+        };
+
+        const removeStaff = async (id) => { if(confirm("スタッフを削除しますか？")) { staffList.value = staffList.value.filter(s=>String(s.id)!==String(id)); await syncMaster(); } };
+        const addDept = async () => { if(newDeptName.value) { departments.value.push({id: String(Date.now()), name: newDeptName.value}); await syncMaster(); newDeptName.value = ""; } };
+        const removeDept = async (id) => { if(confirm("部署を削除しますか？")) { departments.value = departments.value.filter(d=>String(d.id)!==String(id)); await syncMaster(); } };
+        const openAdmin = () => { showAdminModal.value = true; isAdminAuthenticated.value = false; adminPassInput.value = ""; };
+        const openPostModal = () => { 
+            postDeptId.value = currentDeptId.value; 
+            newNote.value = { category: categories.value[0], content: "", targetStaffId: null, photoPreview: null }; 
+            showPostModal.value = true; 
+        };
+        
+        const handlePostDeptSelect = (deptId) => { postDeptId.value = String(deptId); };
+        const savePersonalSettings = () => { localStorage.setItem('myStaffId', myStaffId.value || ""); localStorage.setItem('userFontSize', userFontSize.value); };
+
+        return {
+            isSyncing, isProcessingImage, currentDeptId, postDeptId, departments, staffList, templates, notes, showPostModal, showAdminModal, showPersonalSettings, showArchiveView, previewImage,
+            newNote, categories, colorPalette, editCategory, isAdminAuthenticated, adminPassInput, editStaff, newDeptName, newTemplateText, myStaffId, userFontSize,
+            sortedDepartments: computed(() => [...departments.value]),
+            filteredStaffListForPost: computed(() => staffList.value.filter(s => String(s.deptId) === String(postDeptId.value))),
+            filteredNotes: computed(() => notes.value.filter(n => String(n.departmentId) === String(currentDeptId.value) && n.isArchived !== true)),
+            archivedNotes: computed(() => notes.value.filter(n => n.isArchived === true)),
+            archivedNotesCount: computed(() => notes.value.filter(n => n.isArchived === true).length),
+            fontSizeClass: computed(() => ({ 'fs-normal': userFontSize.value === 'normal', 'fs-medium': userFontSize.value === 'medium', 'fs-large': userFontSize.value === 'large' })),
+            getStaffImage: (id) => staffList.value.find(s => String(s.id) === String(id))?.img || "https://i.pravatar.cc/150?u=unknown",
+            getStaffName: (id) => staffList.value.find(s => String(s.id) === String(id))?.name || "不明",
+            saveNote, archiveNote, restoreNote, deleteNotePermanently, updateAppendix, updateStatusMemo, saveStaff, removeStaff, addDept, removeDept, startEditStaff, resetEditStaff,
+            saveCategory, resetEditCategory, startEditCategory, removeCategory,
+            openAdmin, checkPass, openPostModal, handlePostDeptSelect, savePersonalSettings, onFileChange, applyTemplate, addTemplate, removeTemplate,
+            formatDate: (ts) => ts ? new Date(ts.seconds * 1000).toLocaleString('ja-JP', {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '',
+            isPostValid: computed(() => newNote.value.content && postDeptId.value && newNote.value.targetStaffId)
+        };
+    }
+}).mount('#app');
+</script>
+</body>
+</html>
